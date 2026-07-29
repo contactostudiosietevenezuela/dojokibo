@@ -1,0 +1,17 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Imágenes de contenido público: lectura abierta, escritura solo autenticados
+    // (el rol se valida en Firestore antes de generar la URL de subida en el dashboard).
+    match /images/{allPaths=**} {
+      allow read: if true;
+      allow write: if isSignedIn() && request.resource.size < 5 * 1024 * 1024
+                   && request.resource.contentType.matches('image/.*');
+    }
+  }
+}

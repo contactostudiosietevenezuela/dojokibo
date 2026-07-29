@@ -1,0 +1,125 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function adminDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isActiveAdmin() {
+      return isSignedIn() && adminDoc().data.active == true;
+    }
+
+    function hasRole(roles) {
+      return isActiveAdmin() && adminDoc().data.role in roles;
+    }
+
+    function isSuperAdmin() {
+      return hasRole(['super_admin']);
+    }
+
+    function isSenseiOrAbove() {
+      return hasRole(['super_admin', 'sensei']);
+    }
+
+    function isStaffOrAbove() {
+      return hasRole(['super_admin', 'sensei', 'staff']);
+    }
+
+    // Perfiles administrativos: cada admin lee el suyo; solo super_admin gestiona a otros.
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isSuperAdmin());
+      allow write: if isSuperAdmin();
+    }
+
+    // Contenido público del CMS: lectura abierta, escritura solo staff+.
+    match /siteContent/{docId} {
+      allow read: if true;
+      allow write: if isStaffOrAbove();
+    }
+
+    match /announcements/{id} {
+      allow read: if resource.data.status == 'published' || isStaffOrAbove();
+      allow write: if isStaffOrAbove();
+    }
+
+    // Lectura pública limitada a activos; el dashboard (staff+) puede leer
+    // también los inactivos para poder administrarlos.
+    match /services/{id} {
+      allow read: if resource.data.active == true || isStaffOrAbove();
+      allow write: if isStaffOrAbove();
+    }
+
+    match /schedules/{id} {
+      allow read: if resource.data.active == true || isStaffOrAbove();
+      allow write: if isStaffOrAbove();
+    }
+
+    match /instructors/{id} {
+      allow read: if resource.data.active == true || isStaffOrAbove();
+      allow write: if isStaffOrAbove();
+    }
+
+    match /achievements/{id} {
+      allow read: if resource.data.active == true || isStaffOrAbove();
+      allow write: if isStaffOrAbove();
+    }
+
+    match /statistics/{id} {
+      allow read: if true;
+      allow write: if isStaffOrAbove();
+    }
+
+    // Inscripciones: cualquiera puede crear (formulario público), pero solo
+    // con estado inicial "pending" y sin poder forjar los campos que
+    // controla el flujo de revisión (studentId, reviewedBy, reviewedAt) —
+    // sin esto, cualquiera podría escribir un documento ya "approved".
+    match /enrollments/{id} {
+      allow create: if request.resource.data.status == 'pending'
+                    && !('studentId' in request.resource.data)
+                    && !('reviewedBy' in request.resource.data)
+                    && !('reviewedAt' in request.resource.data);
+      allow read, update, delete: if isStaffOrAbove();
+    }
+
+    // Datos administrativos del alumno: NUNCA legibles públicamente.
+    // `staff` solo consulta (MASTER_PROMPT.md §32: no gestiona cinturones ni
+    // finanzas); modificar el expediente requiere sensei+.
+    match /students/{id} {
+      allow read: if isStaffOrAbove();
+      allow write: if isSenseiOrAbove();
+    }
+
+    // La consulta pública NUNCA lee esta colección directamente: pasa por
+    // una Cloud Function / API route con Admin SDK (bypassa estas reglas).
+    match /studentsPublic/{id} {
+      allow read, write: if false;
+    }
+
+    match /payments/{id} {
+      allow read, write: if isSenseiOrAbove();
+    }
+
+    match /paymentPeriods/{id} {
+      allow read, write: if isSenseiOrAbove();
+    }
+
+    match /settings/{id} {
+      allow read: if isStaffOrAbove();
+      allow write: if isSuperAdmin();
+    }
+
+    // Log de solo-anexado: cualquier staff+ puede crear una entrada (queda
+    // su propio actorId), pero nadie puede editar o borrar el historial.
+    match /auditLogs/{id} {
+      allow read: if isSuperAdmin();
+      allow create: if isStaffOrAbove() && request.resource.data.actorId == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}
